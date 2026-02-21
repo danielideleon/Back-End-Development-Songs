@@ -51,3 +51,126 @@ def parse_json(data):
 ######################################################################
 # INSERT CODE HERE
 ######################################################################
+@app.route("/health", methods=["GET"])
+def health():
+    """Return health status of the service"""
+    return jsonify({"status": "OK"}), 200
+
+@app.route("/count", methods=["GET"])
+def count():
+    """return length of data"""
+    count = db.songs.count_documents({})
+    return {"count": count}, 200
+
+@app.route("/song", methods=["GET"])
+def songs():
+    """Return all songs from the database"""
+    # Get all documents from the songs collection
+    songs_cursor = db.songs.find({})
+    
+    # Convert cursor to list and parse JSON to handle ObjectId
+    songs_list = list(songs_cursor)
+    
+    # Return the songs as a JSON response
+    return {"songs": parse_json(songs_list)}, 200
+
+@app.route("/song/<id>", methods=["GET"])
+def get_song_by_id(id):
+    """Return a single song by id"""
+    # Try to find the song with id as string first
+    song = db.songs.find_one({"id": id})
+    
+    # If not found, try with id as integer
+    if song is None:
+        try:
+            # Convert id to integer and try again
+            id_int = int(id)
+            song = db.songs.find_one({"id": id_int})
+        except ValueError:
+            # If id can't be converted to int, just continue
+            pass
+    
+    # If song not found, return 404
+    if song is None:
+        return {"message": "song with id not found"}, 404
+    
+    # Return the song with 200 OK
+    return parse_json(song), 200
+
+@app.route("/song/<int:id>", methods=["PUT"])
+def update_song(id):
+    """Update an existing song by id"""
+    # Extract the updated song data from request body
+    updated_song = request.get_json()
+    
+    # Check if the song exists in the database
+    existing_song = db.songs.find_one({"id": id})
+    
+    if existing_song is None:
+        # If song not found, return 404 with message
+        return {"message": "song not found"}, 404
+    
+    # Create a copy of existing song without _id for comparison
+    existing_copy = existing_song.copy()
+    existing_copy.pop('_id', None)  # Remove _id if it exists
+    
+    # Create a copy of updated song and ensure it has the id
+    updated_copy = updated_song.copy()
+    if 'id' not in updated_copy:
+        updated_copy['id'] = id
+    
+    # Check if the data is the same (excluding _id)
+    if existing_copy == updated_copy:
+        # If no changes, return message with 200 OK
+        return {"message": "song found, but nothing updated"}, 200
+    
+    # Ensure the id in the updated data matches the URL id
+    updated_song['id'] = id
+    
+    # Update the song in the database
+    db.songs.update_one(
+        {"id": id},
+        {"$set": updated_song}
+    )
+    
+    # Get the updated song to return
+    updated = db.songs.find_one({"id": id})
+    
+    # Return the updated song with 200 OK
+    return parse_json(updated), 200
+
+@app.route("/song", methods=["POST"])
+def create_song():
+    """Create a new song"""
+    # Extract song data from request body
+    new_song = request.get_json()
+    
+    # Check if a song with this id already exists
+    existing_song = db.songs.find_one({"id": new_song.get('id')})
+    
+    if existing_song:
+        # If found, return 200 with message that song exists but nothing updated
+        return {"message": "song found, but nothing updated"}, 200
+    
+    # If no duplicate found, insert the new song into the database
+    result = db.songs.insert_one(new_song)
+    
+    # Add the _id to the new_song for response
+    new_song['_id'] = result.inserted_id
+    
+    # Return the new song with 201 Created status
+    return parse_json(new_song), 201    
+
+@app.route("/song/<int:id>", methods=["DELETE"])
+def delete_song(id):
+    """Delete a song by id"""
+    # Delete the song from the database
+    result = db.songs.delete_one({"id": id})
+    
+    # Check if any document was deleted
+    if result.deleted_count == 0:
+        # If no song found, return 404 with message
+        return {"message": "song not found"}, 404
+    
+    # If song was successfully deleted, return empty body with 204 No Content
+    return "", 204
